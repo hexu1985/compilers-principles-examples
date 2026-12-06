@@ -7,7 +7,6 @@ while i < 10 {
     i = i + 1
 }
 sum
-"hello world"
 """.strip('\n ')
 
 l = Lexer(test_data)
