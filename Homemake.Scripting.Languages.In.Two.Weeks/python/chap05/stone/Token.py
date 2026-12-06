@@ -1,4 +1,11 @@
-from . StoneException import StoneException
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+    current_file = Path(__file__).resolve()
+    parent_dir = current_file.parent.parent
+    sys.path.append(str(parent_dir))
+
+from stone.StoneException import StoneException
 
 class Token:
     EOF = None  # end of file
@@ -29,3 +36,12 @@ Token.EOF = Token(-1)
 
 if __name__ == "__main__":
     t = Token(13)
+    print(f't.getLineNumber(): {t.getLineNumber()}')
+    print(f't.isIdentifier(): {t.isIdentifier()}')
+    print(f't.isNumber(): {t.isNumber()}')
+    print(f't.isString(): {t.isString()}')
+    try:
+        print(f't.getNumber(): {t.getNumber()}')
+    except Exception as e:
+        print(f'error when t.getNumber(): {e}')
+    print(f't.getText(): {t.getText()}')

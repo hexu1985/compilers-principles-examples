@@ -1,9 +1,9 @@
-import ply.lex as lex
-from collections import deque 
-import warnings
+import re
+from io import IOBase
 
-from stone.Token import Token
 from stone.ParseException import ParseException
+from stone.Token import Token
+
 
 class NumToken(Token):
     def __init__(self, line, v):
@@ -45,105 +45,102 @@ class StrToken(Token):
 
 
 class Lexer:
-    # List of token names.   This is always required
-    tokens = (
-            'NUMBER',
-            'STRING',
-            'IDENTIFIER',
-            'comment',
-            'newline',
-            )
+    # Java 原正则。注意：Java 的 \p{Punct} 是 ASCII 标点，
+    # 等价于 Python 中 [!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]
+    regexPat = (
+        r"\s*((//.*)|([0-9]+)|(\"(\\\"|\\\\|\\n|[^\"])*\")"
+        r"|[A-Z_a-z][A-Z_a-z0-9]*|==|<=|>=|&&|\|\||"
+        r"[!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])?"
+    )
 
-    def t_comment(self, t):
-        r'//.*'
-        pass
-
-    # A regular expression rule with some action code
-    # Note addition of self parameter since we're in a class
-    def t_NUMBER(self, t):
-        r'[0-9]+'
-        t.value = int(t.value)
-        return t
-
-    def t_STRING(self, t):
-        r'"(\\"|\\\\|\\n|[^"])*"'
-        t.value = t.value.strip('"')
-        return t
-
-    def t_IDENTIFIER(self, t):
-        r'[A-Z_a-z][A-Z_a-z0-9]*|==|<=|>=|&&|\|\||[!"#$%&\'()*+,-./:;<=>?@[\]^_`{|}~]'
-        return t
-
-    # Define a rule so we can track line numbers
-    def t_newline(self,t):
-        r'\n'
-        t.lexer.lineno += 1
-        return t
-
-    # A string containing ignored characters (spaces and tabs)
-    t_ignore = ' \t'
-
-    # Error handling rule
-    def t_error(self,t):
-        print("Illegal character '%s'" % t.value[0])
-        raise ParseException("bad token at line " + str(t.lineno))
-        #t.lexer.skip(1)
-
-    # Build the lexer
-    def __init__(self, f):
-        self.queue = deque()
+    def __init__(self, r):
+        if isinstance(r, str):
+            import io
+            r = io.StringIO(r)
+        self.pattern = re.compile(self.regexPat, re.UNICODE)
+        self.queue = []
         self.hasMore = True
-        self.lexer = lex.lex(module=self)
-        self.lexer.input(f.read())
+        # 用逐行读取模拟 LineNumberReader
+        self.reader = r
+        self._line_number = 0
 
     def read(self):
-        if (self.fillQueue(0)):
-            return self.queue.popleft()
+        if self._fill_queue(0):
+            return self.queue.pop(0)
         else:
             return Token.EOF
 
     def peek(self, i):
-        if self.fillQueue(i):
+        if self._fill_queue(i):
             return self.queue[i]
         else:
             return Token.EOF
 
-    def fillQueue(self, i):
+    def _fill_queue(self, i):
         while i >= len(self.queue):
             if self.hasMore:
-                self.getNextToken()
+                self._read_line()
             else:
                 return False
         return True
 
-    def getNextToken(self):
-        tok = self.lexer.token()
-        if not tok:
+    def _read_line(self):
+        try:
+            line = self.reader.readline()
+        except (IOError, OSError) as e:
+            raise ParseException(e)
+
+        if line == "":
             self.hasMore = False
             return
 
-        if tok.type == "NUMBER":
-            self.queue.append(NumToken(tok.lineno, tok.value))
-        elif tok.type == "STRING":
-            self.queue.append(StrToken(tok.lineno, tok.value))
-        elif tok.type == "IDENTIFIER":
-            self.queue.append(IdToken(tok.lineno, tok.value))
-        elif tok.type == "newline":
-            self.queue.append(IdToken(tok.lineno, Token.EOL))
-        else:
-            raise ParseException("bad token at line " + str(tok.lineno))
+        # 去掉行尾换行符（模拟 readLine）
+        if line.endswith("\n"):
+            line = line[:-1]
+            if line.endswith("\r"):
+                line = line[:-1]
 
+        self._line_number += 1
+        lineNo = self._line_number
 
-def main():
-    file_path = "test.txt"
-    with open(file_path) as f:
-        l = Lexer(f)
-        t = l.read()
-        while t != Token.EOF:
-            print("=> " + t.getText())
-            t = l.read()
+        pos = 0
+        endPos = len(line)
+        while pos < endPos:
+            m = self.pattern.match(line, pos)
+            if m:
+                self._add_token(lineNo, m)
+                pos = m.end()
+            else:
+                raise ParseException("bad token at line " + str(lineNo))
+        self.queue.append(IdToken(lineNo, Token.EOL))
 
+    def _add_token(self, lineNo, m):
+        # group(1) 为整个匹配的主体（不含前导空白）
+        group1 = m.group(1)
+        if group1 is not None:  # 不是纯空白
+            if m.group(2) is None:  # 不是注释
+                if m.group(3) is not None:
+                    token = NumToken(lineNo, int(group1))
+                elif m.group(4) is not None:
+                    token = StrToken(lineNo, self._to_string_literal(group1))
+                else:
+                    token = IdToken(lineNo, group1)
+                self.queue.append(token)
 
-if __name__ == "__main__":
-    # Build the lexer and try it out
-    main()
+    def _to_string_literal(self, s):
+        sb = []
+        length = len(s) - 1
+        i = 1
+        while i < length:
+            c = s[i]
+            if c == '\\' and i + 1 < length:
+                c2 = s[i + 1]
+                if c2 == '"' or c2 == '\\':
+                    i += 1
+                    c = s[i]
+                elif c2 == 'n':
+                    i += 1
+                    c = '\n'
+            sb.append(c)
+            i += 1
+        return "".join(sb)
