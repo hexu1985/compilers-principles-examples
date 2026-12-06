@@ -13,7 +13,7 @@ class ASTLeaf(ASTree):
     def children(self):
         return []
 
-    def toString(self):
+    def __str__(self):
         return self._token.getText()
 
     def location(self):

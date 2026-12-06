@@ -14,7 +14,7 @@ class ASTList(ASTree):
     def children(self):
         return iter(self._children)
 
-    def toString(self):
+    def __str__(self):
         output = io.StringIO()
         output.write('(')
         sep = ""
